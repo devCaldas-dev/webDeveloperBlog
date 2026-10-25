@@ -3,6 +3,9 @@
   "version": "3.1.2",
   "webDeveloper": "Armando Toro Cárdenas",
   "private": true,
+  "engines": {
+    "node": "24.x"
+  },
   "scripts": {
     "prepare": "husky",
     "start": "cross-env NODE_ENV=development node scripts/generate-content.mjs && next dev --webpack",
