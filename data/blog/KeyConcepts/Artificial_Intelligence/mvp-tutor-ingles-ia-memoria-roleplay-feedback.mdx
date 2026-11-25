@@ -1,0 +1,555 @@
+---
+title: "De MVP conversacional a tutor de inglés con IA: memoria, roleplays y feedback"
+description: "Cómo evolucionar un tutor de inglés basado en IA mediante memoria conversacional, escenarios profesionales, evaluación pedagógica y una gestión robusta de errores."
+date: "[DATO PENDIENTE]"
+author: "Armando Toro Cárdenas"
+author_role: "Desarrollador web"
+tags: [JavaScript, Inteligencia Artificial, Desarrollo Web, OpenAI, MVP, UX]
+keywords: [tutor de inglés con IA, memoria conversacional, roleplay con IA, feedback pedagógico, JavaScript, SpeechRecognition, SpeechSynthesis, Express]
+slug: "mvp-tutor-ingles-ia-memoria-roleplay-feedback"
+---
+
+# De MVP conversacional a tutor de inglés con IA: memoria, roleplays y feedback
+
+Publicado el [DATO PENDIENTE] · Por Armando Toro Cárdenas, Desarrollador web
+
+## Introducción
+
+Construir una aplicación que permita conversar con inteligencia artificial mediante voz es un buen punto de partida, pero no necesariamente constituye una herramienta educativa completa. Un interlocutor artificial puede mantener una conversación sin ofrecer una evaluación estructurada ni ayudar al estudiante a identificar sus errores recurrentes.
+
+Para evolucionar este tipo de producto debemos concentrarnos en tres capacidades: **memoria conversacional, escenarios especializados y feedback pedagógico**. También debemos resolver problemas de experiencia de usuario, limitación de solicitudes y manejo de errores antes de incorporar infraestructura adicional.
+
+Este artículo presenta una aproximación incremental para evolucionar un MVP de tutor de inglés utilizando JavaScript, OpenAI, Web Speech API y Express.
+
+## Resumen en 60 segundos
+
+- **Memoria conversacional:** conserva las últimas interacciones para proporcionar contexto a GPT.
+- **Historial de sesión:** permite almacenar la conversación completa y utilizarla para generar una evaluación final.
+- **Roleplays especializados:** convierten una conversación genérica en una simulación de situaciones profesionales.
+- **Feedback pedagógico:** evalúa gramática, vocabulario y fluidez, además de identificar fortalezas y errores frecuentes.
+- **Rate limiting:** protege el servicio, pero debe configurarse considerando la cantidad de solicitudes que consume cada sesión.
+- **Manejo de errores:** los códigos HTTP, los errores de OpenAI y las incompatibilidades del navegador necesitan respuestas específicas.
+- **Desarrollo incremental:** debemos priorizar las mejoras del producto principal antes de incorporar complejidad SaaS.
+
+## 1. Memoria conversacional: mantener el contexto entre mensajes
+
+Una de las limitaciones de una integración básica con GPT es que cada solicitud puede tratarse como una conversación independiente.
+
+Si enviamos únicamente el último mensaje del estudiante, el modelo no dispone de suficiente contexto para mantener una conversación coherente.
+
+La solución implementada consiste en almacenar mensajes en `localStorage` y recuperar las interacciones recientes para incluirlas en las siguientes solicitudes.
+
+### 1.1. Separar memoria reciente e historial de sesión
+
+La implementación utiliza dos estructuras:
+
+| Almacenamiento | Responsabilidad |
+|---|---|
+| `conversationHistory` | Conserva los mensajes recientes para proporcionar contexto inmediato. |
+| `sessionHistory` | Conserva los mensajes de la sesión para generar el feedback final. |
+
+Esta separación responde a dos necesidades diferentes.
+
+**Memoria reciente:** permite que GPT recuerde lo que acaba de suceder.
+
+**Historial de sesión:** permite evaluar el desempeño del estudiante considerando una conversación más amplia.
+
+No debemos confundir ambas responsabilidades. Limitar el contexto enviado al modelo no implica necesariamente eliminar el historial que utilizaremos para evaluar la sesión.
+
+### 1.2. Controlar el tamaño del contexto
+
+La implementación original utiliza:
+
+```js
+const RECENT_HISTORY_KEY = 'conversationHistory';
+const SESSION_HISTORY_KEY = 'sessionHistory';
+const MAX_RECENT_MESSAGES = 10;
+```
+
+El historial reciente se limita mediante:
+
+```js
+function addToHistory(...messages) {
+  const recentHistory = [
+    ...getStoredHistory(RECENT_HISTORY_KEY),
+    ...messages
+  ].slice(-MAX_RECENT_MESSAGES);
+
+  const sessionHistory = [
+    ...getStoredHistory(SESSION_HISTORY_KEY),
+    ...messages
+  ];
+
+  localStorage.setItem(
+    RECENT_HISTORY_KEY,
+    JSON.stringify(recentHistory)
+  );
+
+  localStorage.setItem(
+    SESSION_HISTORY_KEY,
+    JSON.stringify(sessionHistory)
+  );
+}
+```
+
+La operación `slice(-MAX_RECENT_MESSAGES)` conserva únicamente los últimos elementos.
+
+Esto evita enviar todo el historial a GPT en cada interacción.
+
+**Importante:** limitar los mensajes recientes no limita automáticamente el tamaño del historial completo. Este último puede crecer durante sesiones prolongadas.
+
+Por tanto, ambas estructuras necesitan políticas de conservación independientes.
+
+### 1.3. Sanitizar el historial antes de enviarlo
+
+El backend también filtra los mensajes:
+
+```js
+function sanitizeHistory(history = []) {
+  if (!Array.isArray(history)) return [];
+
+  return history
+    .filter((message) =>
+      message &&
+      ['user', 'assistant'].includes(message.role) &&
+      message.content
+    )
+    .map((message) => ({
+      role: message.role,
+      content: String(message.content).slice(0, 2000)
+    }));
+}
+```
+
+Se aplican tres controles:
+
+1. Verificar que el historial sea un array.
+2. Aceptar únicamente mensajes con roles `user` y `assistant`.
+3. Limitar el contenido individual de cada mensaje.
+
+La sanitización evita procesar estructuras inesperadas y limita la cantidad de texto admitido.
+
+**Lo que debemos recordar:** memoria conversacional e historial de sesión son mecanismos complementarios, no equivalentes.
+
+## 2. Roleplays especializados: convertir conversaciones en simulaciones profesionales
+
+Una conversación genérica permite practicar inglés, pero no necesariamente prepara al estudiante para situaciones concretas.
+
+Los roleplays especializados introducen un contexto y un objetivo conversacional.
+
+Por ejemplo:
+
+| Escenario | Competencia contextual |
+|---|---|
+| Software Engineer Interview | Comunicación durante entrevistas técnicas. |
+| Customer Support Interview | Atención al cliente y resolución de problemas. |
+| Sales Call | Comunicación comercial y manejo de objeciones. |
+| Marketing Meeting | Participación en reuniones profesionales. |
+| Legal Consultation | Comunicación en un contexto de consulta legal simulada. |
+
+La ventaja de esta estructura es que el modelo recibe instrucciones específicas sobre el papel que debe representar.
+
+### 2.1. Separar modalidades y escenarios
+
+La implementación distingue dos conceptos:
+
+- **Modalidad:** define el tipo general de interacción.
+- **Escenario:** determina la situación particular que se simula.
+
+Por ejemplo, `roleplay` es una modalidad y `softwareEngineerInterview` es un escenario.
+
+Esta separación permite reutilizar una modalidad con diferentes situaciones sin duplicar toda la lógica conversacional.
+
+### 2.2. Centralizar las instrucciones
+
+Los escenarios se organizan mediante un objeto:
+
+```js
+const roleplayScenarios = {
+  softwareEngineerInterview: {
+    title: 'Software Engineer Interview',
+    prompt: 'You are a technical interviewer for a software engineering role. Ask clear interview questions about experience, problem solving, teamwork, and technical decisions. Follow up naturally based on the student\'s answers.'
+  },
+
+  customerSupportInterview: {
+    title: 'Customer Support Interview',
+    prompt: 'You are an interviewer for a customer support role. Ask about handling difficult customers, communication, empathy, and problem resolution. Follow up with realistic workplace questions.'
+  }
+};
+```
+
+El backend utiliza el escenario seleccionado para construir las instrucciones del modelo.
+
+Esto permite mantener las instrucciones organizadas y modificar los comportamientos sin distribuir prompts por diferentes partes de la aplicación.
+
+### 2.3. Adaptar la conversación al nivel CEFR
+
+La aplicación también incorpora niveles de inglés:
+
+- A1: Beginner.
+- A2: Elementary.
+- B1: Intermediate.
+- B2: Upper Intermediate.
+
+El nivel modifica las instrucciones del modelo para adaptar la complejidad del vocabulario y las expresiones.
+
+Por ejemplo, para A1 se solicita utilizar palabras sencillas y oraciones cortas.
+
+**Lo que debemos recordar:** un roleplay especializado no consiste únicamente en cambiar el nombre de una actividad. Requiere instrucciones que definan el papel, el contexto y el comportamiento conversacional.
+
+## 3. Feedback pedagógico: evaluar después de cada sesión
+
+Una conversación puede ser entretenida sin producir necesariamente un aprendizaje identificable.
+
+Para añadir valor educativo necesitamos transformar las interacciones en información que el estudiante pueda utilizar para mejorar.
+
+La implementación incorpora un botón `Finish Session`, que envía el historial completo al backend para solicitar una evaluación.
+
+### 3.1. Definir una estructura de evaluación
+
+El feedback utiliza seis campos:
+
+| Campo | Propósito |
+|---|---|
+| `grammar` | Evaluación de gramática. |
+| `vocabulary` | Evaluación de vocabulario. |
+| `fluency` | Evaluación de fluidez. |
+| `strengths` | Fortalezas identificadas. |
+| `improvements` | Aspectos que necesitan mejorar. |
+| `commonMistakes` | Errores recurrentes. |
+
+Las tres primeras categorías utilizan puntuaciones de 0 a 10.
+
+Las restantes contienen listas de observaciones.
+
+Esta estructura facilita representar la evaluación en una interfaz sin depender de respuestas narrativas difíciles de procesar.
+
+### 3.2. Solicitar una evaluación estructurada
+
+El backend construye una solicitud específica:
+
+```js
+{
+  role: 'system',
+  content: `You are an English teacher evaluating a spoken practice session. Return only valid JSON with this exact shape: {"grammar":0,"vocabulary":0,"fluency":0,"strengths":[],"improvements":[],"commonMistakes":[]}. Scores must be numbers from 0 to 10. Strengths, improvements, and commonMistakes must be short strings.`
+}
+```
+
+El historial se envía como contenido del mensaje del usuario.
+
+El modelo debe devolver una estructura JSON que posteriormente se procesa y presenta visualmente.
+
+### 3.3. El problema del JSON generado por IA
+
+Una respuesta generada por un modelo de lenguaje no debe considerarse automáticamente un objeto JSON válido.
+
+Por ejemplo, el modelo podría incluir explicaciones antes del objeto o utilizar un formato Markdown.
+
+La implementación utiliza:
+
+```js
+return JSON.parse(content);
+```
+
+Este procedimiento funciona cuando el contenido es JSON válido, pero falla si aparecen elementos adicionales.
+
+Una mejora propuesta consiste en localizar el primer `{` y el último `}`, extraer el contenido comprendido entre ambos y realizar el parseo.
+
+Sin embargo, esta extracción no garantiza por sí sola que la respuesta sea válida: el contenido todavía debe pasar por `JSON.parse` y por una validación de estructura.
+
+También debe conservarse un fallback para evitar que un error de formato interrumpa toda la experiencia.
+
+**Lo que debemos recordar:** cuando una aplicación depende de respuestas estructuradas generadas por IA, debemos contemplar errores de formato y validar los datos antes de utilizarlos.
+
+## 4. Rate limiting: equilibrar protección y experiencia de usuario
+
+El rate limiting limita la cantidad de solicitudes que un cliente puede realizar durante un intervalo.
+
+En AiTeTalk se utiliza `express-rate-limit`.
+
+La configuración implementada es:
+
+```js
+const apiLimiter = rateLimit({
+  windowMs: 3 * 60 * 60 * 1000,
+  max: 7,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: 'Too many requests, please try again later.'
+  }
+});
+```
+
+Esto establece un máximo de siete solicitudes por IP durante una ventana de tres horas.
+
+### 4.1. Comprender el impacto sobre una conversación
+
+Cada mensaje enviado al modelo genera una solicitud HTTP.
+
+Además, finalizar una sesión genera otra solicitud para producir el feedback.
+
+Por tanto, una sesión consume solicitudes tanto durante la conversación como durante su evaluación.
+
+Un límite de siete solicitudes puede resultar demasiado restrictivo para una aplicación cuyo funcionamiento principal depende de intercambios sucesivos.
+
+No debemos confundir el número de mensajes conservados en memoria con el número de solicitudes permitidas por el servidor.
+
+Son límites independientes:
+
+| Configuración | Función |
+|---|---|
+| `MAX_RECENT_MESSAGES` | Limita los mensajes enviados como contexto. |
+| `max` de `express-rate-limit` | Limita las solicitudes HTTP permitidas. |
+
+### 4.2. Gestionar correctamente HTTP 429
+
+Cuando se alcanza el límite, Express devuelve:
+
+`429 Too Many Requests`
+
+La interfaz debe distinguir este caso de un error general.
+
+Un mensaje genérico como `Oops! Something went wrong.` no explica qué ocurrió.
+
+Se propuso mostrar:
+
+> You have reached the free usage limit for this session. Please try again later.
+
+La lógica del frontend debe comprobar primero el código HTTP 429 y presentar el mensaje correspondiente antes de procesar otros errores.
+
+**Lo que debemos recordar:** el rate limiting no es solamente una configuración del backend. También forma parte de la experiencia de usuario.
+
+## 5. Compatibilidad del navegador y APIs de voz
+
+La aplicación utiliza dos capacidades de Web Speech API:
+
+| API | Responsabilidad |
+|---|---|
+| SpeechRecognition | Reconocer el habla y convertirla en texto. |
+| SpeechSynthesis | Convertir texto en voz. |
+
+El reconocimiento de voz presenta una limitación importante: no está disponible de manera uniforme en todos los navegadores.
+
+En la implementación se comprueba su disponibilidad:
+
+```js
+const SpeechRecognition =
+  window.SpeechRecognition ||
+  window.webkitSpeechRecognition;
+
+const recognition = SpeechRecognition
+  ? new SpeechRecognition()
+  : null;
+```
+
+Cuando no existe soporte, el botón se deshabilita:
+
+```js
+recordBtn.disabled = true;
+recordBtn.textContent = 'Speech recognition unavailable';
+```
+
+El problema de esta implementación es comunicativo.
+
+El usuario necesita saber que existe una incompatibilidad del navegador y no necesariamente una falla de la aplicación.
+
+Se propuso mostrar un mensaje explícito:
+
+> Voice recognition is currently supported only in Google Chrome and Microsoft Edge. Please open AiTeTalk using one of those browsers.
+
+El mensaje debe aparecer en un espacio visible de la interfaz, no únicamente como texto del botón.
+
+**Importante:** esta indicación corresponde al comportamiento definido para la aplicación. No constituye una matriz exhaustiva de compatibilidad de Web Speech API.
+
+## 6. Manejo de errores y robustez del backend
+
+Una aplicación que depende de servicios externos debe contemplar fallos que no controla directamente.
+
+En AiTeTalk intervienen solicitudes HTTP, Express y OpenAI.
+
+Por eso conviene distinguir entre:
+
+- Límite de solicitudes alcanzado.
+- Error de comunicación con OpenAI.
+- Tiempo de espera agotado.
+- Respuesta inesperada.
+- Error al procesar el feedback.
+
+La implementación actual utiliza un bloque `try/catch` para capturar errores:
+
+```js
+try {
+  const response = await openai.chat.completions.create({
+    model: 'gpt-3.5-turbo',
+    messages,
+  });
+
+  const reply = response.choices[0].message.content;
+  res.status(200).json({ reply });
+
+} catch (error) {
+  console.error('OpenAI error:', error);
+  res.status(500).json({ error: error.message });
+}
+```
+
+El backend registra el error y devuelve una respuesta HTTP 500.
+
+Sin embargo, devolver directamente `error.message` no constituye una estrategia completa de manejo de errores.
+
+Debemos diferenciar entre:
+
+**Información técnica:** útil para depuración y registros internos.
+
+**Información para el usuario:** debe explicar el problema de manera comprensible y ofrecer una indicación útil cuando sea posible.
+
+La mejora propuesta consiste en clasificar los errores conocidos y proporcionar mensajes específicos, manteniendo un mensaje genérico para situaciones desconocidas.
+
+También se identificó la necesidad de validar defensivamente los valores recibidos:
+
+- `history`
+- `feedback`
+- `scenario`
+- `level`
+
+Esto evita depender de que el frontend siempre envíe datos correctos.
+
+## 7. Evolución incremental: priorizar antes de escalar
+
+Un error frecuente al desarrollar productos digitales es incorporar infraestructura antes de consolidar la funcionalidad principal.
+
+Para una aplicación de tutoría conversacional, debemos diferenciar entre dos tipos de mejoras:
+
+| Mejoras del producto principal | Infraestructura adicional |
+|---|---|
+| Memoria conversacional | Autenticación |
+| Roleplays especializados | Base de datos de usuarios |
+| Feedback pedagógico | Suscripciones |
+| Correcciones durante la conversación | Aplicación móvil |
+| Manejo de errores | Panel administrativo |
+
+Las dos categorías pueden ser necesarias, pero no tienen que desarrollarse simultáneamente.
+
+Una estrategia incremental permite reducir el alcance de cada intervención.
+
+### 7.1. Sprint 1: correcciones de experiencia de usuario
+
+Prioridades:
+
+1. Mostrar un mensaje claro cuando el navegador no soporte reconocimiento de voz.
+2. Gestionar explícitamente HTTP 429.
+3. Restaurar los elementos visuales originales, incluidos emojis.
+4. Recuperar las dimensiones originales de la interfaz.
+
+El objetivo es corregir problemas visibles sin rediseñar la aplicación.
+
+### 7.2. Sprint 2: robustez técnica
+
+Prioridades:
+
+1. Mejorar el procesamiento de las respuestas JSON.
+2. Diferenciar errores de OpenAI.
+3. Validar los datos recibidos.
+4. Mantener los mecanismos de fallback.
+
+El objetivo es reducir fallos provocados por respuestas inesperadas o datos incorrectos.
+
+### 7.3. Sprint 3: valor pedagógico
+
+La mejora propuesta consiste en incorporar correcciones ligeras durante la conversación.
+
+Ejemplo:
+
+**Estudiante:**
+
+Yesterday I go to work.
+
+**Tutor:**
+
+Nice. A small correction: Yesterday I went to work.
+
+What did you do at work?
+
+El propósito es corregir errores importantes sin interrumpir constantemente la conversación.
+
+Se identificaron como prioridades:
+
+- Verb tenses.
+- Articles.
+- Prepositions.
+- Sentence structure.
+
+Esta funcionalidad constituye una propuesta de evolución, no una capacidad cuya eficacia educativa haya sido demostrada.
+
+---
+
+## Lo que debes recordar
+
+1. **La memoria conversacional necesita contexto limitado.** Conserva los mensajes recientes para alimentar nuevas solicitudes y separa ese contexto del historial utilizado para evaluar sesiones.
+
+2. **El historial reciente y el historial completo tienen responsabilidades distintas.** Limitar uno no limita automáticamente el otro.
+
+3. **Un roleplay especializado necesita instrucciones específicas.** La modalidad define el tipo de interacción y el escenario establece el contexto.
+
+4. **El feedback debe tener una estructura definida.** Grammar, Vocabulary y Fluency permiten representar evaluaciones, mientras que Strengths, Improvements y Common Mistakes aportan observaciones cualitativas.
+
+5. **Las respuestas de IA deben validarse.** Solicitar JSON no garantiza recibir JSON válido.
+
+6. **El rate limiting afecta directamente a la experiencia.** Debemos considerar todas las solicitudes que consume una sesión, incluido el feedback final.
+
+7. **Los errores HTTP necesitan tratamiento específico.** Un 429 no debe presentarse como un error genérico.
+
+8. **La compatibilidad debe comunicarse.** Si una API de voz no está disponible, la interfaz debe explicar la limitación.
+
+9. **La robustez también es experiencia de usuario.** Los errores internos deben traducirse en mensajes comprensibles.
+
+10. **Primero debemos consolidar el producto principal.** La infraestructura adicional no sustituye las mejoras que hacen útil la aplicación.
+
+## Errores comunes y trampas
+
+| Error | Corrección |
+|---|---|
+| Enviar únicamente el último mensaje a GPT. | Incorporar el historial reciente como contexto. |
+| Utilizar el mismo historial para todo. | Separar contexto inmediato e historial de evaluación. |
+| Permitir que el historial crezca indefinidamente. | Establecer límites de conservación y procesamiento. |
+| Suponer que GPT siempre devuelve JSON válido. | Implementar parseo seguro y validación. |
+| Tratar HTTP 429 como un error general. | Detectar el código y mostrar un mensaje específico. |
+| Deshabilitar el reconocimiento de voz sin explicación. | Informar al usuario sobre la incompatibilidad. |
+| Confundir el límite de mensajes con el límite de solicitudes. | Gestionar ambas configuraciones independientemente. |
+| Añadir funcionalidades SaaS antes de consolidar el MVP. | Priorizar las capacidades centrales del producto. |
+
+## Checklist de dominio
+
+- [ ] Puedo explicar la diferencia entre memoria conversacional e historial de sesión.
+- [ ] Puedo implementar almacenamiento de mensajes recientes mediante `localStorage`.
+- [ ] Puedo explicar cómo se construyen instrucciones para roleplays especializados.
+- [ ] Puedo diseñar una estructura de feedback con métricas y observaciones.
+- [ ] Puedo explicar por qué una respuesta JSON generada por IA necesita validación.
+- [ ] Puedo configurar rate limiting y explicar su impacto sobre las solicitudes.
+- [ ] Puedo gestionar HTTP 429 de manera diferenciada.
+- [ ] Puedo identificar la disponibilidad de SpeechRecognition y comunicar sus limitaciones.
+
+## Glosario
+
+**MVP (Minimum Viable Product):** versión funcional mínima de un producto que permite ofrecer y evaluar su propuesta de valor.
+
+**localStorage:** mecanismo de almacenamiento del navegador utilizado para conservar información localmente.
+
+**Memoria conversacional:** conjunto de mensajes anteriores que se proporciona al modelo para mantener el contexto de una conversación.
+
+**Roleplay:** simulación de una situación en la que el modelo representa un papel determinado.
+
+**Feedback:** evaluación que proporciona información sobre el desempeño del estudiante.
+
+**Rate limiting:** mecanismo que restringe la cantidad de solicitudes permitidas durante un intervalo.
+
+**SpeechRecognition:** API utilizada para reconocer voz y obtener texto.
+
+**SpeechSynthesis:** API utilizada para convertir texto en voz.
+
+## Sobre el autor
+
+Armando Toro Cárdenas es Desarrollador web. Puedes encontrarlo en [DevCaldas Web Development](https://devcaldas-dev.github.io/home).
+
+Visita la web [AiTe Talk](https://ai-te-talk.vercel.app/) en [https://ai-te-talk.vercel.app/](https://ai-te-talk.vercel.app/).
