@@ -1,0 +1,110 @@
+---
+title: Complete course on versioning with NPM
+date: '2026-11-25'
+tags: ['npm', 'versioning', 'semver', 'javascript', 'package.json', 'dependencias']
+draft: false
+summary: 'A practical guide to semantic versioning in NPM: dependency ranges, operators (^, ~), pre-releases, update commands, `package-lock.json`, and best practices.'
+---   
+
+## Curso de versionamiento con NPM
+
+### 1. Versionado Semántico (SemVer)
+
+Todo paquete NPM usa el formato **`MAJOR.MINOR.PATCH`** (ej. `2.3.1`):
+
+| Campo | Cuándo se incrementa | Ejemplo |
+|-------|---------------------|---------|
+| **MAJOR** | Cambios incompatibles (*breaking changes*) | `1.0.0` → `2.0.0` |
+| **MINOR** | Nuevas funcionalidades retrocompatibles | `1.0.0` → `1.1.0` |
+| **PATCH** | Corrección de bugs, retrocompatible | `1.0.0` → `1.0.1` |
+
+Al incrementar un nivel, los inferiores se reinician a cero.
+
+---
+
+### 2. Operadores de rango en `package.json`
+
+Cuando declaras una dependencia, puedes usar distintos prefijos:
+
+| Sintaxis | Significado | Ejemplo con `1.4.2` |
+|----------|-------------|---------------------|
+| `1.4.2` (sin símbolo) | Solo esa versión exacta | `1.4.2` |
+| `^1.4.2` (caret) | Permite MINOR y PATCH, no MAJOR | `1.4.2` – `1.9.9` (no `2.0.0`) |
+| `~1.4.2` (tilde) | Solo PATCH | `1.4.2` – `1.4.9` (no `1.5.0`) |
+| `>=1.4.2` | Cualquier versión igual o superior | `1.4.2` – `∞` |
+| `<2.0.0` | Cualquier versión menor a | `0.0.1` – `1.9.9` |
+| `1.2.0 - 1.6.3` | Rango cerrado | `1.2.0` – `1.6.3` |
+| `||` | Combina reglas (OR) | `>=1.0.0 <2.0.0 \|\| ^3.0.0` |
+| `*` | Cualquier versión (desaconsejado) | `0.0.0` – `∞` |
+
+> **Regla práctica:** el caret `^` es el más usado por defecto en `npm install`.
+
+---
+
+### 3. Versiones pre-release
+
+Formato: `1.0.0-alpha.1`, `2.1.0-beta.3`, etc.
+
+- Son **anteriores** a la versión estable (`1.0.0-alpha.1 < 1.0.0`).
+- NPM no las instala automáticamente salvo que lo indiques explícitamente.
+
+---
+
+### 4. Comandos clave
+
+```bash
+# Instalar una versión exacta
+npm install <paquete>@1.4.2
+
+# Instalar la última versión
+npm install <paquete>@latest
+
+# Actualizar según los rangos definidos en package.json
+npm update
+npm update <paquete>
+
+# Ver versiones desactualizadas
+npm outdated
+
+# Auditar vulnerabilidades
+npm audit
+npm audit fix
+```
+
+---
+
+### 5. Cambiar la versión de TU paquete
+
+```bash
+npm version patch    # 1.0.0 → 1.0.1
+npm version minor    # 1.0.0 → 1.1.0
+npm version major    # 1.0.0 → 2.0.0
+npm version 3.1.1    # Versión explícita
+npm version prerelease --preid=beta   # 1.0.0 → 1.1.0-beta.0
+```
+
+> `npm version` también crea un **commit y tag** en Git automáticamente.
+
+Después de incrementar: `npm publish`.
+
+---
+
+### 6. `package-lock.json`
+
+- Fija las **versiones exactas** de todas las dependencias (incluidas indirectas).
+- Garantiza que todos los desarrolladores y el CI instalen **exactamente lo mismo**.
+- **Siempre** debe ir al control de versiones junto con `package.json`.
+- En producción/CI usa `npm ci` (instala desde el lock, no resuelve rangos).
+
+---
+
+### 7. Buenas prácticas
+
+1. **Usa `^` por defecto** para dependencias de terceros; da flexibilidad sin saltar MAJOR.
+2. **Versiones exactas** (sin símbolo) para dependencias críticas o paquetes poco mantenidos.
+3. **Nunca uses `*`** en producción.
+4. **Revisa `npm outdated`** periódicamente y actualiza con pruebas.
+5. **Confirma `package-lock.json`** en Git.
+6. **Publica con SemVer estricto**: si rompes la API, sube MAJOR.
+7. **Paquetes privados**: requieren npm ≥ 2.7.0 y cuenta/organización de pago; el paquete debe tener `README.md` y repositorio remoto.
+

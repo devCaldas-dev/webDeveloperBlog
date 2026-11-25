@@ -1,0 +1,267 @@
+---
+title: Dependency management in npm
+date: '2026-11-25'
+tags: ['npm', 'dependencias', 'nodejs', 'seguridad', 'supply-chain']
+draft: false
+summary: 'A complete workflow for detecting, updating, and protecting the dependencies of an npm project, including the new `allowScripts` mechanism introduced in npm v12.'
+---
+
+# Gestión de dependencias en npm: actualizaciones y seguridad de scripts de instalación
+
+Publicado el 25 de noviembre del 2026 · Por Armando Toro Cárdenas, Desarrollador web
+
+## Introducción
+
+Cada proyecto con dependencias de npm acumula deuda técnica con el tiempo: versiones desactualizadas, vulnerabilidades conocidas y, desde npm v12, scripts de instalación que ya no se ejecutan sin tu aprobación explícita. Este artículo consolida el flujo completo: detectar qué está desactualizado, elegir la estrategia de actualización adecuada, corregir vulnerabilidades y gestionar la nueva capa de seguridad sobre los scripts de instalación.
+
+## Resumen en 60 segundos
+
+- `npm outdated` muestra tres columnas: **Current** (instalada), **Wanted** (máxima permitida por tu rango semver) y **Latest** (última publicada).
+- `npm update` actualiza dentro del rango semver (columna Wanted). **No cruza major versions.**
+- `npx npm-check-updates -u` reescribe `package.json` con la última versión absoluta (incluye majors). Requiere `npm install` posterior.
+- `npm audit fix` y `npm audit fix --force` resuelven vulnerabilidades reportadas por `npm audit`.
+- npm v12 **bloquea por defecto** los scripts `preinstall`, `install` y `postinstall` de las dependencias.
+- `npm install-scripts approve <pkg>` y `npm install-scripts deny <pkg>` gestionan la allowlist que se escribe en el campo `allowScripts` de `package.json`.
+- La allowlist **debe commitearse**: es parte de la política del proyecto y se hereda en CI.
+
+## 1. Detectar dependencias desactualizadas
+
+El punto de partida es siempre `npm outdated`:
+
+```bash
+npm outdated
+```
+
+La salida es una tabla con tres columnas clave:
+
+| Columna | Significado |
+|---|---|
+| **Current** | Versión instalada en `node_modules` |
+| **Wanted** | Última versión compatible con el rango declarado en `package.json` |
+| **Latest** | Última versión publicada en el registro |
+
+Si **Current = Wanted**, la dependencia está actualizada dentro de tu rango. Si **Wanted ≠ Latest**, existe una major version que tu rango no cubre.
+
+Este comando es **solo lectura**: no modifica ningún archivo.
+
+## 2. Actualizar: dos caminos según el objetivo
+
+La decisión central es: ¿quieres quedarte dentro del rango semver o saltar a la última versión absoluta?
+
+### Dentro del rango semver (Wanted)
+
+```bash
+npm update
+```
+
+Actualiza todas las dependencias a la última versión compatible con el rango declarado. Si tu `package.json` tiene `"react": "^18.2.0"`, `npm update` puede llevarlo a `18.3.1`, pero **nunca** a `19.0.0`.
+
+### A la última versión absoluta (Latest, incluyendo majors)
+
+```bash
+npx npm-check-updates -u
+npm install
+```
+
+`ncu -u` reescribe los valores en `package.json` con la última versión disponible, ignorando los rangos actuales. El paso de `npm install` es obligatorio: `ncu` solo modifica el manifiesto, no toca `node_modules` ni `package-lock.json`.
+
+> **Precaución:** cruzar una major version implica posibles breaking changes. Revisa los changelogs antes de ejecutar `npm install`.
+
+### Comparación rápida
+
+| Comando | Modifica `package.json` | Cruza majors | Instala en `node_modules` |
+|---|---|---|---|
+| `npm outdated` | No | — | No |
+| `npm update` | No | No | Sí |
+| `ncu -u` | Sí | Sí | No (requiere `npm install`) |
+| `npm install` | No | No | Sí |
+
+## 3. Corregir vulnerabilidades
+
+Tras actualizar, ejecuta:
+
+```bash
+npm audit
+```
+
+Si reporta vulnerabilidades, el flujo es:
+
+```bash
+npm audit fix
+```
+
+Este comando actualiza las dependencias de forma segura dentro de los rangos existentes. Si quedan vulnerabilidades que no se pueden resolver sin cruzar una major:
+
+```bash
+npm audit fix --force
+```
+
+El flag `--force` acepta actualizaciones que incluyen breaking changes. Úsalo solo cuando no exista alternativa y después de verificar que tu proyecto sigue funcionando.
+
+## 4. Seguridad de scripts de instalación en npm v12
+
+### El cambio
+
+A partir de **npm v12**, los scripts de ciclo de vida de las dependencias (`preinstall`, `install`, `postinstall`) **ya no se ejecutan automáticamente**. Si un paquete tiene un `postinstall` y no está en tu allowlist, npm lo silencia y te lo reporta al final del `npm install`.
+
+El objetivo es prevenir ataques de cadena de suministro: un paquete malicioso que ejecuta código arbitrario al instalarse.
+
+### Diagnóstico
+
+```bash
+npm install-scripts ls
+```
+
+Lista los paquetes cuyos scripts están bloqueados porque no están cubiertos por `allowScripts`. Es un comando **solo lectura**.
+
+Ejemplo de salida:
+
+```
+1 package has install scripts blocked because they are not covered by allowScripts:
+  unrs-resolver@1.12.2 (postinstall: node postinstall.js)
+```
+
+### Aprobar o denegar
+
+El parámetro `<pkg>` es simplemente el **nombre del paquete** (sin versión):
+
+```bash
+# Aprobar que unrs-resolver ejecute su postinstall
+npm install-scripts approve unrs-resolver
+
+# Denegar explícitamente
+npm install-scripts deny unrs-resolver
+```
+
+Después de aprobar, si el paquete necesita su script para compilar binarios nativos, ejecuta:
+
+```bash
+npm rebuild
+```
+
+### Formatos de entrada en `allowScripts`
+
+| Comando | Escribe en `package.json` | Alcance |
+|---|---|---|
+| `approve <pkg>` (por defecto) | `"pkg@1.12.2": true` | Solo esa versión (pin) |
+| `approve <pkg> --no-allow-scripts-pin` | `"pkg": true` | Cualquier versión futura |
+| `deny <pkg>` | `"pkg": false` | Bloqueo permanente (name-only) |
+| `approve --all` | Aprueba todos los pendientes | Atajo para revisión masiva |
+
+Reglas de prioridad:
+
+- Un `false` (deny) **siempre gana** sobre un `true`. `approve` no re-allowa un paquete previamente denegado.
+- Si apruebas con pin y luego la versión instalada cambia, npm te pedirá re-aprobar.
+- `deny` siempre escribe name-only, nunca versionado, para que el bloqueo sobreviva a cualquier actualización.
+
+### Comandos alias
+
+`npm approve-scripts` y `npm deny-scripts` son aliases de `npm install-scripts approve` y `npm install-scripts deny`.
+
+### Commit
+
+El campo `allowScripts` vive en tu `package.json`. **Debes commitearlo** para que todo el equipo y el CI compartan la misma política.
+
+## Lo que debes recordar
+
+1. `npm outdated` es diagnóstico, no acción: te dice qué está desactualizado sin cambiar nada.
+2. `npm update` respeta tu rango semver; `ncu -u` lo ignora y escribe la última versión.
+3. `ncu -u` solo toca `package.json`; necesitas `npm install` para materializar el cambio.
+4. `npm audit fix --force` es la última opción: acepta breaking changes para cerrar vulnerabilidades.
+5. npm v12 bloquea scripts de instalación por defecto; no es un error, es una nueva capa de seguridad.
+6. `<pkg>` en `install-scripts approve/deny` es el nombre del paquete, sin versión.
+7. La allowlist (`allowScripts`) se commitea: es política de proyecto, no configuración local.
+8. Un `deny` es permanente y no se revierte con `approve --all`.
+9. Tras aprobar un script de un paquete nativo, ejecuta `npm rebuild` para compilar sus binarios.
+10. Si un paquete no necesita su `postinstall` para funcionar, denégalo.
+
+## Errores comunes y trampas
+
+- **Ejecutar `npm update` y esperar que crucen majors.** No lo hacen. Si necesitas la última versión absoluta, el camino es `ncu -u` + `npm install`.
+- **Olvidar `npm install` después de `ncu -u`.** El `package.json` queda actualizado pero `node_modules` y `package-lock.json` siguen en la versión anterior.
+- **Aprobar scripts sin `npm rebuild`.** Aprobar el script no lo ejecuta retroactivamente; el binario nativo no existe hasta que ejecutas `npm rebuild`.
+- **Usar `approve --all` sin revisar.** Aprueba todo de golpe, incluyendo paquetes que quizás no necesitan scripts. Revisa con `ls` primero.
+- **No commitear `allowScripts`.** Si no lo commiteas, cada miembro del equipo y el CI tendrán una allowlist diferente.
+
+## Checklist de dominio
+
+- [ ] Puedo explicar qué significan las columnas Current, Wanted y Latest de `npm outdated`.
+- [ ] Sé cuándo usar `npm update` y cuándo usar `ncu -u`.
+- [ ] Puedo ejecutar el flujo completo de actualización a la última versión (detectar → reescribir → instalar → auditar).
+- [ ] Entiendo la diferencia entre un pin de versión y un name-only entry en `allowScripts`.
+- [ ] Sé qué hacer cuando `npm install-scripts ls` muestra un paquete pendiente.
+- [ ] Sé cuándo es apropiado usar `npm audit fix --force` y cuáles son los riesgos.
+- [ ] Puedo explicar por qué npm v12 bloquea scripts por defecto y cómo mitigar el impacto en paquetes nativos.
+- [ ] Sé que la allowlist debe commitearse y qué pasa si no lo hago.
+
+## Autoevaluación
+
+<details>
+<summary>Preguntas de repaso</summary>
+
+**1.** ¿Qué diferencia hay entre `npm update` y `ncu -u`?
+
+**2.** Si `npm outdated` muestra que la columna Wanted es `4.17.21` y Latest es `5.0.0`, ¿qué comando me lleva a la 5.0.0?
+
+**3.** ¿Qué esconde el parámetro `<pkg>` en `npm install-scripts approve <pkg>`?
+
+**4.** ¿Qué diferencia hay entre `approve <pkg>` y `approve <pkg> --no-allow-scripts-pin`?
+
+**5.** Un paquete nativo tiene un `postinstall` que compila un binario. Lo apruebo con `approve`. ¿Necesito hacer algo más?
+
+**6.** ¿Qué pasa si ejecuto `approve --all` sobre un paquete que previamente había denegado?
+
+**7.** ¿Dónde se escribe la allowlist y qué debemos hacer con ella?
+
+### Respuestas
+
+**1.** `npm update` actualiza dentro del rango semver declarado (no cruza majors) y no modifica `package.json`. `ncu -u` reescribe `package.json` con la última versión absoluta, incluyendo majors, pero no instala.
+
+**2.** `npx npm-check-updates -u` seguido de `npm install`.
+
+**3.** El nombre del paquete (sin versión), por ejemplo `unrs-resolver`.
+
+**4.** Sin el flag, escribe un pin (`"pkg@1.12.2": true`) que solo cubre esa versión. Con `--no-allow-scripts-pin`, escribe name-only (`"pkg": true`) que cubre cualquier versión futura.
+
+**5.** Sí: ejecutar `npm rebuild`. Aprobar el script no lo ejecuta retroactivamente.
+
+**6.** Nada: el `false` (deny) siempre gana. `approve` no re-allowa un paquete previamente denegado.
+
+**7.** En el campo `allowScripts` de `package.json`. Debe commitearse para que el equipo y el CI compartan la misma política.
+
+</details>
+
+## Glosario
+
+| Término | Definición |
+|---|---|
+| **Semver** | Esquema de versionado semántico: `MAJOR.MINOR.PATCH`. Un rango como `^4.17.0` permite cualquier `4.x.x` ≥ `4.17.0` pero no `5.0.0`. |
+| **Major version** | El primer número de la versión semver. Su incremento indica breaking changes. |
+| **Rango semver** | La restricción declarada en `package.json` (ej. `^18.2.0`) que limita qué versiones npm puede instalar. |
+| **Allowlist (`allowScripts`)** | Campo en `package.json` que lista qué paquetes pueden ejecutar scripts de instalación. Introducido en npm v12. |
+| **Pin de versión** | Entrada en `allowScripts` que aprueba un paquete solo para la versión específica revisada (ej. `"pkg@1.12.2": true`). |
+| **Name-only entry** | Entrada en `allowScripts` que aprueba un paquete para cualquier versión (ej. `"pkg": true`). |
+| **Script de instalación** | Script de ciclo de vida (`preinstall`, `install`, `postinstall`) que un paquete define para ejecutarse durante `npm install`. |
+| **Ataque de cadena de suministro** | Compromiso de una dependencia para ejecutar código malicioso en todos los proyectos que la instalan. |
+
+## Sobre el autor
+
+Armando Toro Cárdenas es Desarrollador web. Puedes encontrarlo en [https://devcaldas-dev.github.io/home](https://devcaldas-dev.github.io/home).
+
+---
+
+**¿Construyes interfaces con componentes web?** Conoce [Caridad UI](https://caridad-ui.js.org/), una librería de web components publicada en [npm](https://www.npmjs.com/package/caridad-ui). Explora la documentación en [caridad-ui.js.org](https://caridad-ui.js.org/) o instálala directamente con `npm install caridad-ui`.
+
+---
+
+## NOTA DE COBERTURA
+
+**Temas cubiertos:**
+- Detección de dependencias desactualizadas (`npm outdated` y sus columnas)
+- Estrategias de actualización (`npm update` vs `ncu -u` + `npm install`)
+- Corrección de vulnerabilidades (`npm audit fix`, `npm audit fix --force`)
+- Seguridad de scripts de instalación en npm v12 (`install-scripts approve/deny`, campo `allowScripts`, pins vs name-only, `npm rebuild`)
+
+**Cuestiones abiertas reflejadas:**
+- La decisión de aprobar con pin o name-only depende del criterio del equipo; el artículo presenta ambos sin imponer uno.
+- El uso de `npm audit fix --force` se presenta como "última opción" con la advertencia de breaking changes, tal como quedó en el hilo, sin cerrar si es siempre aceptable.
