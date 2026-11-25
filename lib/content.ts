@@ -97,11 +97,19 @@ function asStringArray(value: unknown): string[] | undefined {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : undefined
 }
 
-function asIsoDate(value: unknown, sourceFilePath: string, field: string): string {
-  const date = value instanceof Date ? value : new Date(String(value ?? ''))
-  if (Number.isNaN(date.getTime())) {
-    throw new Error(`Invalid ${field} in ${sourceFilePath}`)
+function asIsoDate(value: unknown, field: string, sourceFilePath: string): string {
+  if (value === undefined || value === null || value === '') {
+    throw new Error(`Missing ${field} in ${sourceFilePath}`)
   }
+
+  const date = value instanceof Date ? value : new Date(String(value).trim())
+
+  if (Number.isNaN(date.getTime())) {
+    throw new Error(
+      `Invalid ${field} in ${sourceFilePath}: ${JSON.stringify(value)}`
+    )
+  }
+
   return date.toISOString()
 }
 

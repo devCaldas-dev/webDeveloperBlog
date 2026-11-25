@@ -1,4 +1,4 @@
-export function formatDate(date: string, locale = 'en-US'): string {
+export function formatDate(date: string, locale = 'es-CO'): string {
   return new Intl.DateTimeFormat(locale, {
     year: 'numeric',
     month: 'long',
