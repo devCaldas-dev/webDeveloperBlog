@@ -1,17 +1,15 @@
 const projectsData = [
   {
-    title: 'An App for Traders',
-    description: `An app in development.`,
+    title: 'Caridad UI',
+    description: `A modern UI design system for building beautiful applications.`,
     imgSrc: '/static/images/google.png',
-    href: 'https://www.google.com',
+    href: '/blog/caridad-ui/caridadUI-designSystem',
   },
   {
-    title: 'The Time Machine',
-    description: `Imagine being able to travel back in time or to the future. Simple turn the knob
-    to the desired date and press "Go". No more worrying about lost keys or
-    forgotten headphones with this simple yet affordable solution.`,
+    title: 'AiTe Talk',
+    description: `Cómo evolucionar un tutor de inglés basado en IA mediante memoria conversacional, escenarios profesionales, evaluación pedagógica y una gestión robusta de errores.`,
     imgSrc: '/static/images/time-machine.jpg',
-    href: '/blog/the-time-machine',
+    href: '/blog/web-development/mvp-tutor-ingles-ia-memoria-roleplay-feedback',
   },
 ]
 
