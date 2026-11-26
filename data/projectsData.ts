@@ -3,7 +3,7 @@ const projectsData = [
     title: 'Caridad UI',
     description: `A modern UI design system for building beautiful applications.`,
     imgSrc: '/static/images/caridad-ui.png',
-    href: '/blog/caridad-ui/caridadUI-designSystem',
+    href: '/blog/web-development/caridad-ui/caridadUI-designSystem',
   },
   {
     title: 'AiTe Talk',
