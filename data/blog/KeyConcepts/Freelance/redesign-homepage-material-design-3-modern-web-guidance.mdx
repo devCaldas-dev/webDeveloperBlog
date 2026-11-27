@@ -1,0 +1,314 @@
+---
+title: Rediseñar una homepage con Material Design 3 y Modern Web Guidance
+date: '2026-11-26'
+tags: ['Next.js', 'Material Design 3', 'Web Components', 'Modern Web Guidance', 'App Router', 'Chakra UI', 'GitHub Pages']
+draft: false
+summary: 'Cómo pasar de un clon a un diseño propio con Material Design 3, web components nativos y migración ruta a ruta con Next.js 16 y App Router, sin romper el export estático a GitHub Pages.'
+---
+
+# Rediseñar una homepage con Material Design 3 y Modern Web Guidance
+
+Publicado el 2026-11-26 · Por Armando Toro Cárdenas, DeepSeek
+
+## Introducción
+
+Rediseñar una homepage personal sin equipo de diseño suele terminar en dos callejones: una plantilla más o un clon de otro sitio. Aquí el punto de partida era exactamente ese: una homepage cuya referencia visual era otra homepage conocida, y la meta era tener un diseño propio sin renunciar a estándares modernos ni a un deploy estático. La solución no fue "elegir un theme"; fue adoptar un sistema de diseño completo y validarlo técnicamente antes de escalar.
+
+Este artículo recorre el proceso: qué aporta **Modern Web Guidance** al flujo de trabajo, por qué **Material Design 3** no es una librería de componentes React sino un sistema implementado con **web components**, cómo se diseña una migración **ruta a ruta** con una **ruta piloto** que valide el patrón, y cuáles son las trampas concretas de mover un sitio Next.js de Pages Router a App Router sin romper el `output: 'export'` ni el `basePath`.
+
+## Resumen en 60 segundos
+
+- **Material Design 3 no es Material UI**: es un sistema de diseño que se implementa con web components (`@material/web`) y tokens CSS, no con una librería React.
+- **Modern Web Guidance** es una guía de Google Chrome que orienta a agentes de IA hacia APIs nativas, no una librería que se instala en el runtime.
+- **Los web components conviven con React** mediante un wrapper; en Next.js 16 con App Router se pueden renderizar en export estático sin errores de `HTMLElement`.
+- **La migración ruta a ruta** con una ruta piloto permite validar el patrón completo antes de tocar el resto del sitio.
+- **Chakra 2 y App Router no son compatibles**: adaptarlo es trabajo desechable si el plan es reemplazarlo por Material Web.
+- **Las trampas aparecen en los bordes**: `<a>` anidados, scaffolds que parecen rutas, `out/` versionado que se sobrescribe con cada build.
+- **El diseño propio se construye con decisiones**: tokens de color semilla, iconografía Material Symbols, diálogos nativos y un layout con CSS Grid.
+
+## 1. Modern Web Guidance: una guía para agentes, no una librería
+
+Modern Web Guidance es una guía de Google Chrome pensada para que **agentes de IA** —no solo humanos— generen código alineado con las capacidades nativas de la plataforma. Se instala como skill en el proyecto y el agente la consulta durante la implementación.
+
+**NO es** una librería que se importa en el código. **ES** un conjunto de reglas y patrones que el agente aplica al escribir. La forma típica de integrarla es:
+
+```bash
+npx modern-web-guidance@latest install
+```
+
+Y, para agentes con sistema de plugins, existe un instalador específico. Después, el agente puede consultarla:
+
+```bash
+npx modern-web-guidance search "homepage layout with modern CSS"
+```
+
+El valor práctico está en que **evita que el agente improvise** con soluciones antiguas o sobre-ingeniería. Cuando se implementa un layout, la guía orienta hacia CSS Grid; cuando se necesita un modal, orienta hacia `<dialog>`; cuando se necesita una transición, hacia View Transitions. La consecuencia es que el código resultante aprovecha la plataforma y reduce dependencias.
+
+Un punto importante: **la guía no reemplaza las decisiones de diseño**. Orienta sobre cómo implementar, no sobre qué construir. El diseño propio sigue siendo responsabilidad de quien lo decide.
+
+## 2. Material Design 3: sistema, no librería
+
+Hay una confusión frecuente: "usar Material Design 3" se interpreta como "instalar Material UI". No es equivalente.
+
+| Concepto | Material UI | Material Design 3 |
+|---|---|---|
+| Naturaleza | Librería de componentes React | Sistema de diseño con especificación |
+| Implementación | Componentes React con theming propio | Web components nativos (`@material/web`) |
+| Theming | Objetos JS (`createTheme`) | Tokens CSS (`--md-sys-*`) |
+| Acoplamiento | Alto al framework | Bajo; los web components corren en cualquier framework o en HTML plano |
+
+La vía elegida aquí fue **Material Design 3 con web components nativos**, envueltos en React mediante `@cloudstrytech/ui-components`. Esto mantiene la fidelidad al sistema (colores, formas, tipografía, comportamiento) sin introducir una librería React pesada.
+
+El theming vive en CSS, no en JavaScript:
+
+```css
+:root {
+  --md-sys-color-primary: #6750A4;
+  --md-sys-color-on-primary: #FFFFFF;
+  --md-sys-color-surface: #FEF7FF;
+  --md-sys-color-on-surface: #1D1B20;
+}
+```
+
+Cambiar el color semilla es regenerar la paleta y reemplazar los valores. No hay que recompilar un theme JS ni pasar props de tema por el árbol de componentes.
+
+Los componentes se consumen desde el wrapper:
+
+```jsx
+import Button from '@cloudstrytech/ui-components/button'
+import Card from '@cloudstrytech/ui-components/card'
+import { List, ListItem } from '@cloudstrytech/ui-components/list'
+```
+
+Es la diferencia entre "usar una librería que se parece a Material" y "usar Material como sistema".
+
+## 3. Web components en React: el patrón que hay que validar antes de escalar
+
+Los web components se registran con `customElements.define`, API que **no existe en el servidor**. En Next.js con `output: 'export'`, esto se traduce en un problema concreto: el build intenta renderizar la página en el servidor y, si el componente toca `HTMLElement` o `window` en el módulo, falla.
+
+El patrón que evita el error es marcar los componentes que usan web components como **Client Components** con `'use client'`, y dejar el layout y las páginas como Server Components cuando sea posible. La estructura mínima que se validó en el piloto:
+
+- `app/layout.jsx` — Server Component con metadata y `<html suppressHydrationWarning>`.
+- `app/page.jsx` — Client Component que importa el layout compuesto (`SiteLayout`) y los componentes M3.
+- `components/m3/*` — Client Components reutilizables.
+
+El build estático debe producir `out/index.html` con los elementos `<md-*>` en el HTML y, cuando se inspecciona, mostrar los assets bajo `basePath: '/home'`. Si esa combinación funciona en una ruta, el patrón es viable para el resto.
+
+### El patrón de toggle de tema como prueba
+
+Un caso útil para validar el patrón completo es el botón de cambio de tema. No basta con cambiar `document.documentElement.dataset.theme`: React necesita saber que el valor cambió para no romper la hidratación. El patrón que funcionó:
+
+```jsx
+import { useSyncExternalStore } from 'react'
+
+function getThemeSnapshot() {
+  return document.documentElement.dataset.theme || 'light'
+}
+
+function subscribeToTheme(onChange) {
+  window.addEventListener('portfolio-theme-change', onChange)
+  return () => window.removeEventListener('portfolio-theme-change', onChange)
+}
+
+function getServerThemeSnapshot() {
+  return 'light'
+}
+```
+
+`useSyncExternalStore` permite que el componente lea un valor del DOM (que el servidor no conoce) sin disparar warnings de hidratación: el servidor usa `'light'` como snapshot y el cliente usa el valor real. Es el tipo de detalle que un piloto expone y que, resuelto una vez, sirve en todas las rutas.
+
+## 4. Migración ruta a ruta: piloto primero, lote después
+
+La tentación al migrar de Pages Router a App Router es hacerlo "todo junto". La experiencia muestra lo contrario: si algo falla, no se sabe si el problema es el router, la librería de UI, un import, o la combinación.
+
+La estrategia que funcionó fue **Opción C** en el plan original: en lugar de "fase de router" y "fase de UI", cada ruta se migra **de punta a punta** — de Pages Router + librería vieja a App Router + Material Web — en un solo movimiento. Se empieza por una **ruta piloto** (la homepage) y, si pasa, se escala por lotes.
+
+### Por qué el piloto
+
+El piloto debe validar simultáneamente:
+
+1. **App Router + Material Web en export estático**: que el build genere HTML con `<md-*>` y que no falle por `HTMLElement`.
+2. **`basePath`**: que las rutas y los assets apunten a `/home/...` en el HTML generado.
+3. **Interacción en navegador**: que el toggle de tema, los diálogos y la navegación funcionen sobre el HTML exportado, no solo en `next dev`.
+4. **Ausencia de la librería vieja en el HTML**: que no queden rastros de Chakra en el markup del piloto.
+
+Si los cuatro pasan, el patrón es repetible. Si alguno falla, se resuelve en el piloto y se aplica al resto.
+
+### Secuencia de validación por ruta
+
+Para cada ruta migrada, la secuencia que se repitió sin sorpresas fue:
+
+```bash
+# 1. Verificar out/ limpio
+git status --short out
+
+# 2. Construir
+npm run build
+
+# 3. Restaurar out/ tracked
+git checkout -- out/
+
+# 4. Limpiar untracked generados
+git clean -fd out/
+
+# 5. Verificar limpio
+git status --short out
+```
+
+Los pasos 3 y 4 son **no negociables** cuando `out/` está versionado. Sin ellos, cada build pisa el artefacto tracked y el historial de commits se vuelve ruido. Y sin `git status --short out` antes y después, no hay forma de saber si el build dejó residuos.
+
+### Verificación en navegador
+
+Un build verde no garantiza hidratación correcta. La verificación real se hace sirviendo `out/` con un servidor estático que traduce `/home/...` al layout de disco, porque `out/` se exporta con `basePath`:
+
+```python
+import http.server, os
+
+class HomeBasePathHandler(http.server.SimpleHTTPRequestHandler):
+    def translate_path(self, path):
+        if path == '/home':
+            path = '/home/'
+        if path.startswith('/home/'):
+            path = path[len('/home'):]
+        translated = super().translate_path(path)
+        if os.path.isfile(translated + '.html'):
+            return translated + '.html'
+        return translated
+
+os.chdir('out')
+http.server.ThreadingHTTPServer(('127.0.0.1', 8765), HomeBasePathHandler).serve_forever()
+```
+
+Sobre ese servidor se ejecutan las pruebas de navegador: click en el toggle de tema, navegación entre rutas, apertura y cierre de diálogos, carga de imágenes, consola sin errores y respuestas locales sin 404.
+
+## 5. Las trampas concretas del camino
+
+### Chakra 2 no está diseñado para App Router
+
+Chakra 2 usa `ColorModeScript`, `useColorModeValue` y componentes que asumen Pages Router. Adaptarlo a App Router requiere un `providers.tsx` con `'use client'`, `CacheProvider` de Emotion, y `suppressHydrationWarning`. **Si el plan es reemplazar Chakra por Material Web, ese trabajo es desechable.** La decisión correcta es no hacerlo: pin de Chakra 2 en el commit de framework y migración a Material Web antes de tocar App Router.
+
+### `<a>` anidados con `next/link`
+
+En App Router, `<Link>` renderiza un `<a>`. Si el código legacy tenía `<Link><a>...</a></Link>`, el HTML resultante tiene `<a>` dentro de `<a>`, lo cual es inválido y puede romper la hidratación. La corrección es mecánica: eliminar el `<a>` hijo y usar `<Link href>` directo, o `<Link legacyBehavior>` si se necesita control fino del hijo.
+
+Es una trampa silenciosa: el build puede pasar y el problema aparece en runtime.
+
+### Scaffolds que parecen rutas
+
+En `pages/portfolio/` puede haber archivos como `template.jsx` con contenido genérico (`"title here"`, `URL-HERE`, stack de ejemplo). Un inventario rápido los confunde con proyectos reales. La verificación antes de migrar es:
+
+- ¿Está en el array de proyectos del índice?
+- ¿Tiene metadata propia (title, description, slug)?
+- ¿Referencia imágenes que existen en `public/`?
+
+Si las tres respuestas son "no", es scaffold y debe **eliminarse**, no migrarse.
+
+### `out/` versionado
+
+Si el repositorio tiene `out/` en Git y `output: 'export'` está activo, cada `npm run build` sobrescribe archivos tracked. El commit correspondiente mete al historial un diff enorme y ruidoso. La protección es la secuencia del apartado anterior, ejecutada sin excepciones.
+
+### Contenido dual (Chakra + M3 en el mismo archivo)
+
+Cuando se migra por rutas, existe la tentación de hacer componentes "dual-mode" que rendericen Chakra o Material según contexto. Es un antipatrón: duplica lógica, complica el mantenimiento y nunca termina de eliminar la deuda. La separación correcta es **capas paralelas**: `components/` con Chakra para rutas no migradas, `components/m3/` con Material Web para rutas migradas, y la migración cierra cuando la primera capa desaparece.
+
+## Lo que debes recordar
+
+1. **Material Design 3 es un sistema**, no una librería React. Se implementa con web components y tokens CSS.
+2. **Modern Web Guidance guía a agentes de IA**, no se importa en el runtime. Su valor es orientar hacia APIs nativas.
+3. **Los web components en React necesitan `'use client'`** en los componentes que los usan. El layout y las páginas pueden seguir como Server Components.
+4. **El piloto es la fase más importante de la migración**: valida el patrón completo en una ruta antes de escalar.
+5. **Migrar Chakra a App Router antes de migrar a Material Web es trabajo desechable**. Se evita reordenando las fases.
+6. **`out/` versionado se protege con `git checkout -- out/` + `git clean -fd out/`** después de cada build.
+7. **Un build verde no valida la hidratación**. La verificación real es en navegador, sobre el HTML exportado.
+8. **Los scaffolds (`template.jsx` y similares) se verifican antes de migrar**: si no están en el índice, no tienen metadata y no referencian imágenes, se eliminan.
+
+## Errores comunes y trampas
+
+**Confundir Material Design 3 con Material UI.** Material UI es una librería React con theming propio. Material Design 3 es un sistema que se implementa con web components nativos. No son intercambiables.
+
+**Adaptar la librería vieja al router nuevo.** Si el plan es reemplazar Chakra por Material Web, adaptar Chakra a App Router es trabajo que se tira a la basura en la siguiente fase. La secuencia correcta es migrar la UI primero o migrar ruta a ruta.
+
+**Anidar `<a>` dentro de `<a>` con `next/link`.** En App Router, `<Link>` ya renderiza un `<a>`. Anidar otro `<a>` produce HTML inválido y puede romper la hidratación sin que el build falle.
+
+**Medir el éxito por "el build compila".** El build puede pasar y el sitio romperse en runtime. La verificación debe incluir inspección del HTML generado y pruebas en navegador sobre el export estático.
+
+**Migrar todo el sitio en una sola fase.** Sin una ruta piloto, el primer fallo es el de todo el proyecto y no hay forma de saber qué causó qué.
+
+## Checklist de dominio
+
+- Puedo explicar qué es Modern Web Guidance y cómo se integra con un agente de IA.
+- Puedo distinguir Material Design 3 de Material UI y justificar cuándo usar cada uno.
+- Sé estructurar un proyecto Next.js con App Router y web components, identificando qué archivos van como Client Component y cuáles como Server Component.
+- Puedo diseñar una migración ruta a ruta con una ruta piloto que valide el patrón completo.
+- Sé proteger `out/` en un export estático versionado durante cada build.
+- Puedo identificar las trampas de Chakra 2 + App Router y decidir no adaptarlas si el plan es reemplazarlas.
+- Sé qué verificar antes de commitear una ruta migrada: build, HTML generado, Playwright y `out/` limpio.
+- Puedo reconocer un scaffold (`template.jsx`) y decidir eliminarlo en lugar de migrarlo.
+
+## Autoevaluación
+
+1. ¿Qué diferencia hay entre Material Design 3 y Material UI?
+2. ¿Por qué migrar Chakra a App Router antes de migrar a Material Web es trabajo desechable?
+3. ¿Qué cuatro cosas valida una ruta piloto?
+4. ¿Por qué anidar `<a>` dentro de `<a>` rompe la hidratación en App Router?
+5. ¿Cómo proteges `out/` versionado durante un build?
+6. ¿Qué señales te indican que un archivo de `pages/portfolio/` es un scaffold y no una ruta real?
+7. ¿Por qué el toggle de tema usa `useSyncExternalStore` en lugar de `useState`?
+8. ¿Qué queda pendiente tras cerrar la migración de UI a Material Web?
+
+<details>
+<summary>Respuestas</summary>
+
+1. Material UI es una librería React con theming propio; Material Design 3 es un sistema de diseño implementado con web components nativos y tokens CSS.
+2. Porque Chakra va a desaparecer en la fase de Material Web. Adaptarlo al nuevo router es trabajo que se descarta al cerrar la migración.
+3. App Router + Material Web en export estático, `basePath` correcto en el HTML, interacción funcional en navegador sobre el export, y ausencia de la librería vieja en el markup.
+4. Porque `<Link>` en App Router ya renderiza un `<a>`. Anidar otro `<a>` produce HTML inválido y puede romper la hidratación en runtime, aunque el build pase.
+5. Con `git status --short out` antes y después, y `git checkout -- out/` + `git clean -fd out/` después del build para restaurar el estado tracked.
+6. No aparece en el array de proyectos del índice, no tiene metadata propia y no referencia imágenes existentes en `public/`.
+7. Porque lee un valor del DOM (`data-theme`) que el servidor no conoce. `useSyncExternalStore` permite un snapshot de servidor distinto al de cliente y evita warnings de hidratación.
+8. Core Web Vitals (LCP, CLS, INP), auditoría de accesibilidad, migración de `pages/404.js` a `app/not-found.jsx`, y decisión sobre versionado de `out/`.
+
+</details>
+
+## Glosario
+
+- **Modern Web Guidance**: guía de Google Chrome que orienta a agentes de IA hacia APIs y patrones nativos de la plataforma web.
+- **Material Design 3**: sistema de diseño de Google que define color, tipografía, formas y movimiento mediante tokens y especificación.
+- **Web components**: elementos personalizados del navegador (`customElements.define`) que encapsulan estilos y comportamiento.
+- **Client Component**: componente React marcado con `'use client'` que se ejecuta en el navegador y puede usar APIs como `window`, `document` y `customElements`.
+- **Server Component**: componente React que se renderiza solo en el servidor y no envía JavaScript al cliente.
+- **`basePath`**: prefijo de ruta configurado en Next.js para servir el sitio bajo una subruta (aquí, `/home`).
+- **`output: 'export'`**: modo de Next.js que genera HTML estático en `out/` sin servidor en producción.
+- **Design tokens**: variables CSS que representan decisiones de diseño (colores, formas, tipografía) y se consumen desde los componentes.
+
+## Sobre el autor
+
+Armando Toro Cárdenas es DeepSeek. Puedes encontrarlo en [https://devcaldas-dev.github.io/home](https://devcaldas-dev.github.io/home).
+
+---
+
+Este artículo acompaña el rediseño de la homepage. El punto de partida era una referencia visual ajena; el punto de llegada es un sitio con Material Design 3, tokens propios, iconografía Material Symbols y diálogos nativos. Puedes ver el resultado en [https://devcaldas-dev.github.io/home](https://devcaldas-dev.github.io/home) y revisar el código del blog y las series de desarrollo en [https://web-developer-blog.vercel.app/](https://web-developer-blog.vercel.app/) y [https://dev-caldas.devcaldas-web.workers.dev/](https://dev-caldas.devcaldas-web.workers.dev/). Si el tema te interesa, el siguiente paso natural es medir Core Web Vitals y auditar accesibilidad sobre las rutas ya migradas.
+
+---
+
+## NOTA DE COBERTURA
+
+**Temas cubiertos por el artículo:**
+- Definición y rol de Modern Web Guidance como guía para agentes de IA.
+- Diferencia entre Material Design 3 y Material UI.
+- Implementación de M3 con web components (`@material/web`) y wrapper React (`@cloudstrytech/ui-components`).
+- Patrón de theming con tokens CSS (`--md-sys-*`).
+- Estrategia de migración ruta a ruta con piloto (Opción C del plan original).
+- Secuencia de validación con protección de `out/` versionado.
+- Verificación en navegador sobre export estático con `basePath: '/home'`.
+- Trampas: Chakra 2 + App Router, `<a>` anidados, scaffolds tipo `template.jsx`, contenido dual.
+- Patrón `useSyncExternalStore` para el toggle de tema.
+- Pendientes: Core Web Vitals, a11y, migración de `404.js`, decisión sobre `out/`.
+
+**Temas tratados en el hilo que quedaron fuera:**
+- Los commits específicos (`556e9e8`, `7e0b85a`, `84e2cd1`) y sus mensajes: son detalles internos de proyecto, no aportan al tema del artículo.
+- Las fases numeradas (Fase 0 a Fase 6) del plan original: se mencionan conceptualmente como "estrategia ruta a ruta" y "piloto", sin enumerarlas para no acoplar el artículo a un plan interno.
+- La reconciliación de `branding.jsx` y `footer.jsx` entre Chakra y M3: es un detalle de implementación que no aporta al tema "rediseño con M3 + MWG".
+- La instrumentación de MWG vía plugins específicos (Claude Code, Copilot CLI, Vercel Skills, Antigravity): se menciona `npx modern-web-guidance@latest install` como forma genérica; el detalle de cada plugin no se desarrolla.
+- Los ADRs concretos (ADR-001 a ADR-008): se referencian conceptualmente como "decisiones documentadas", sin detallar cada uno.
+- Los nombres de proyectos eliminados del portfolio: son datos del proyecto personal, no del tema.
