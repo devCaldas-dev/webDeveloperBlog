@@ -1,0 +1,97 @@
+---
+title: IA local en equipos con poca RAM
+date: '2026-11-28'
+tags: [ia-local, llm, embeddings, ollama, llmfit]
+draft: false
+summary: 'Diferencia entre modelos Embedding y Chat, cómo usar llmfit para recomendar modelos según tu hardware y qué hacer cuando tienes poca RAM disponible.'
+---
+
+# IA local en equipos con poca RAM: Embedding vs Chat y cómo elegir modelos
+
+Publicado el 2026-11-28 · Por Armando Toro Cárdenas, desarrollador web
+
+## Introducción
+
+Correr modelos de IA en local es útil, pero la RAM disponible limita qué puedes ejecutar. En equipos con 8 GB totales y poca memoria libre, solo caben modelos muy pequeños. Este artículo explica la diferencia entre modelos Embedding y Chat, cómo elegirlos según tu hardware y cómo instalarlos de forma práctica.
+
+## Resumen en 60 segundos
+
+- **Embedding** convierte texto en vectores para buscar y comparar. No genera respuestas.
+- **Chat** genera texto: conversa, resume y sigue instrucciones.
+- **llmfit** analiza tu CPU, RAM y GPU y recomienda modelos que realmente caben.
+- Con poca RAM disponible (alrededor de 2–3 GB libres) solo son viables modelos de pocas decenas de millones de parámetros.
+- llmfit recomienda; para ejecutar necesitas un runtime como Ollama o llama.cpp.
+- Modelos muy pequeños pueden requerir descarga desde Hugging Face y uso con transformers o conversión a GGUF.
+
+## 1. Embedding vs Chat
+
+**Embedding**  
+Convierte texto en números (vectores). Sirve para medir similitud, búsquedas semánticas y sistemas RAG. No “habla”.
+
+**Chat**  
+Genera texto. Sirve para conversar, responder preguntas y seguir instrucciones.
+
+NO es lo mismo un modelo que entiende similitud que uno que produce respuestas. Elige según la tarea: recuperación de información (Embedding) o generación de texto (Chat).
+
+## 2. Elegir modelos según el hardware
+
+Herramientas como **llmfit** detectan CPU, RAM disponible y GPU, y puntúan modelos por calidad, velocidad, ajuste de memoria y contexto.
+
+En un sistema con ~7,8 GB de RAM total y ~2,7 GB libres, solo aparecen modelos muy ligeros (decenas de millones de parámetros). La cuantización recomendada suele ser Q8_0 y la ejecución se limita a CPU cuando no hay VRAM utilizable.
+
+Los modelos Embedding suelen dominar las recomendaciones en hardware ajustado. Un modelo Chat viable en ese entorno es extremadamente pequeño (por ejemplo, del orden de 75 M de parámetros).
+
+## 3. Instalar y ejecutar
+
+llmfit solo recomienda. Para usar el modelo necesitas un runtime:
+
+1. Instala Ollama (la opción más sencilla).
+2. Ejecuta `llmfit` para ver la lista interactiva.
+3. Si Ollama está activo, puedes intentar descargar desde la interfaz (tecla `d` en muchos casos).
+
+Algunos modelos recomendados no tienen versión lista en Ollama (`ollama_name` nulo). En esos casos se descargan desde Hugging Face y se usan con la librería `transformers`, o se convierten a formato GGUF para llama.cpp.
+
+Ejemplo mínimo para un modelo Chat pequeño disponible en Hugging Face:
+
+```bash
+pip install transformers torch
+```
+
+```python
+from transformers import pipeline
+pipe = pipeline("text-generation", model="AlignmentResearch/Llama-3.3-Tiny-Instruct-boolq")
+print(pipe("Hola, ¿cómo estás?", max_new_tokens=100))
+```
+
+## Lo que debes recordar
+
+- Embedding = vectores para búsqueda y similitud. Chat = generación de texto.
+- La RAM disponible (no la total) es el límite real.
+- llmfit ayuda a no descargar modelos que no caben.
+- Con poca RAM solo funcionan modelos muy pequeños.
+- llmfit no instala: necesitas Ollama, llama.cpp u otro runtime.
+- Modelos sin versión Ollama se usan desde Hugging Face o convirtiéndolos a GGUF.
+- Prioriza el modelo según la tarea real (recuperación vs conversación).
+
+## Checklist de dominio
+
+- Puedo explicar la diferencia entre Embedding y Chat en una frase.
+- Sé por qué la RAM disponible importa más que la total.
+- Entiendo qué hace llmfit y qué no hace.
+- Sé que necesito un runtime aparte para ejecutar modelos.
+- Puedo decidir cuándo usar un modelo Embedding y cuándo uno Chat.
+- Sé qué hacer si un modelo no aparece en Ollama.
+
+## Glosario
+
+- **Embedding**: representación numérica de texto usada para medir similitud.
+- **Chat / Instruct**: modelo orientado a generar respuestas y seguir instrucciones.
+- **RAG**: recuperación aumentada; combina búsqueda (embeddings) con generación.
+- **GGUF**: formato de modelo optimizado para llama.cpp.
+- **llmfit**: herramienta que recomienda modelos según el hardware detectado.
+- **Ollama**: runtime sencillo para descargar y ejecutar modelos locales.
+
+## Sobre el autor
+
+Armando Toro Cárdenas es desarrollador web. Puedes encontrarlo en [Armando's Homepage](https://devcaldas-dev.github.io/home/).
+
